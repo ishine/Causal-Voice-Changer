@@ -1,68 +1,59 @@
 # Causal Voice Changer
 
-Causal Voice Changer (CVC) is a 48 kHz realtime voice changer. It's meant to sit between the fast options like Beatrice and the better-sounding but slower ones like RVC, so you get both speed and quality without giving up one for the other. It runs streaming versions of ContentVec and RMVPE, distilled from the originals.
+Causal Voice Changer (CVC) is a 48 kHz realtime voice changer focused on a mix of speed and quality. It's meant to sit between the fast options like Beatrice and the better-sounding but slower ones like RVC, so you get both speed and quality without (hopefully!) giving up one for the other. It runs streaming versions of ContentVec and RMVPE, distilled from the originals.
 
-<img width="463" height="55" alt="Latency Measurement" src="https://github.com/user-attachments/assets/2d15c1d7-c32b-44bf-953b-d38e5f877341" />
+On my Linux setup (CachyOS, JACK audio), this often results in a realtime end-to-end latency of ~53ms
+<img width="112" height="40" alt="Screenshot_2026-12-17_17-03-37" src="https://github.com/user-attachments/assets/439ec5d0-3b56-4d2a-bb92-8c26c83edd56" />
 
 Here's what it sounds like live:
 [causal-vc-example.mp3](https://github.com/user-attachments/files/35924130/causal-vc-example.mp3)
 
 ## How it's different from RVC
 
-RVC converts audio in chunks and crossfades them back together. It was made for converting files, so it gets worse the smaller you set the block size. Accuracy drops and you start hearing the seams. Easiest way to hear it is to set a low block size and drag out a word. You'll hear it warble every time two blocks get stitched together.
+RVC converts audio in chunks and crossfades them back together. It was made for converting files, so it gets worse the smaller you set the block size. Accuracy drops and you start hearing the seams. Easiest way to hear it is to set a low block size and drag out a word. You'll hear it warble every time two blocks get stitched together. This can work totally well if latency isn't a concern, but I always found it incredibly awkward to use for realtime voice chat. 
 
 CVC converts audio as it comes in. It mostly looks backward, only waits on about 30 ms of audio ahead, and streams the result straight out. So you keep nearly all of RVC's quality at a lower latency than RVC can reach, and long held sounds don't break up anymore.
 
-On my Linux setup (CachyOS, JACK) the total end-to-end latency usually measures around 130 ms.
-
 ## Non-commercial only
 
-The base model was trained on EARS, VCTK and LibriTTS-R. EARS doesn't allow commercial use, so you **can't** use the base model, or any voice fine-tuned from it, for anything commercial. By using this program you're agreeing to that.
+Important note: the base model was trained on EARS, VCTK and LibriTTS-R. EARS doesn't allow commercial use, so you **cannot** use the base model, or any voice fine-tuned from it, for anything commercial. By using this program you're agreeing to that.
 
 ## Getting started
 
-The easy way is to grab a [release](https://github.com/mojowozo/Causal-Voice-Changer/releases). Each one has a download for Windows and Linux with the app windows already built, so you don't need the .NET SDK or Rust:
+### Release version
+
+The easy way is to grab a [release](https://github.com/mojowozo/Causal-Voice-Changer/releases)
 
 - Windows: `Causal-Voice-Changer-<version>-windows-x64.zip`
-- Linux: `Causal-Voice-Changer-<version>-linux-x86_64.tar.gz` (needs glibc 2.35 or newer, so Ubuntu 22.04, Debian 12 or anything newer)
+- Linux: `Causal-Voice-Changer-<version>-linux-x86_64.tar.gz` (requires glibc v2.35 or newer)
 
-Unpack it and keep going below. Python, PyTorch and the model files aren't in the download because they depend on your graphics card, so they get installed the first time you launch. The Windows apps aren't signed, so Windows might warn you about them. Click "More info", then "Run anyway".
+As a heads up, the Windows apps aren't signed, so Windows might warn you about them. If it does, click "More info", then "Run anyway".
 
-If you'd rather run from source (a git clone, or the source download on the release page), the app windows get built the first time you launch them, and again whenever their source changes.
+### Clone version
 
-Run `run-training.sh` (Linux) or `run-training.bat` (Windows) to build voices, and `run-realtime.sh` or `run-realtime.bat` to use them. It doesn't matter which one you run first. The first launch installs the Python packages with [uv](https://astral.sh/uv) and downloads the model files into `weights/`. That's the base model every voice runs on (about 370 MB) and, for training, RMVPE (about 180 MB). Both launchers share the same setup script, `scripts/setup.sh` (or `setup.bat`).
+Manual clones also work, but will require manually updating in the future with git pull since the normal version upgrading built into the app only works with the release version.
 
-The training app is a COSMIC app on Linux, built with Rust's `cargo`. On Windows it's a WinUI 3 app, built with the .NET 10 SDK, which gets installed into `.dotnet` if you don't have it. If the build fails you get a small Tk window instead. There's more in [training/README.md](training/README.md).
+### Running 
+
+Run `run-training.sh` (Linux) or `run-training.bat` (Windows) to build voices, and `run-realtime.sh` or `run-realtime.bat` to use them. They'll install any necessary requirements and download the underlying models on the first run. 
 
 ### Updates
 
-Both apps check for a new release when they start. You can turn that off on the About page, which also has a Check now button. Updating downloads the new version, closes the app, installs it over the folder and opens it again. Your voices, builds, settings and Python environment all stay. A git clone doesn't update itself, so just `git pull`.
+Both the trainer and realtime check for a new release when they start, which you can toggle off from the About page.
 
 ### Graphics cards on Windows
 
 On Windows it installs the PyTorch build that matches your card: CUDA for NVIDIA, or ROCm for AMD (Radeon RX 7000/9000 and Ryzen AI graphics; the RX 6000 series gets AMD's newer nightly build). Older NVIDIA cards that CUDA 13 dropped get the last PyTorch built for CUDA 12.6. That's the GTX 900 and 10 series (like a GTX 1080), TITAN X/Xp/V and Quadro M/P. If yours isn't picked up, open the apps with `run-realtime-gtx10.bat` or `run-training-gtx10.bat` instead.
 
-To pick it yourself, set `CAUSALVC_GPU` to `cuda`, `cuda-pascal`, `rocm` or `rocm-rdna2`. If you run `uv` commands by hand on Windows, pass the same name with `--extra`, like `--extra cuda`.
-
 ## Building a voice
 
-Use the training window, or the command line:
-
-```bash
-uv run python -m causalvc.build --name NAME --audio /path/to/folder-or-file
-```
-
-This fine-tunes the base on your audio for 10,000 steps, which takes about 35 minutes on an RTX 4080. You don't have to slice the audio or cut out silence, and any sample rate is fine.
-
-By default it saves a checkpoint every quarter of the way through, and each checkpoint is its own voice file: `runs/models/voice-NAME/voices/NAME-2500s.cvc`, `NAME-5000s.cvc` and so on. `--save-every` changes how often. `--app-models DIR` also puts each one in a realtime app's models folder, and `--base` takes `default`, the name of a folder in `custom-base/`, or a path.
-
-A `.cvc` file is the whole voice. Send it to someone and they can drag it onto the realtime window, or put it in `realtime/models/` and hit Reload. Nothing in it is tied to the computer that built it. The Library's Export button turns an installed voice back into a `.cvc`, with its pitch and gain settings. Voices from older versions that were saved as folders can be converted with `python -m causalvc.voice cvc FOLDER`. You can also give people [scripts/convert_to_cvc.py](scripts/convert_to_cvc.py), which does the same thing on its own.
+The trainer UI should hopefully be fairly self-explanatory, but you provide the audio directory, and it'll fine tune the base to match that voice. This audio can be of any sample rate. It'll generate a .cvc model which is the voice that gets loaded into the realtime app, or can be shared. Others can drag and drop it into the realtime window, or put it into /realtime/models. 
 
 ## Using a voice live
 
-Run `run-realtime.sh` (Linux) or `run-realtime.bat` (Windows). That opens the full app in `realtime/`, a COSMIC window on Linux and a WinUI 3 window on Windows. It gets built on first launch just like the training app, and if that fails you get a smaller window with just the basic controls. The first launch also does the same setup as the training launcher (see Getting started).
+Run `run-realtime.sh` (Linux) or `run-realtime.bat` (Windows). That opens the full app in `realtime/`.
 
-Besides picking a voice and shifting its pitch, there are pages for your audio devices, performance, recording, and merging two or more voices into a new one. The Index slider pulls in more of the voice's own training audio. [realtime/README.md](realtime/README.md) goes through all of it.
+Besides picking a voice and shifting its pitch, there are pages for your audio devices, performance, recording, and merging two or more voices into a new one. [realtime/README.md](realtime/README.md) goes through all of it.
 
 Windows GUI:
 <img width="1897" height="1515" alt="gui-windows" src="https://github.com/user-attachments/assets/a20cfe23-5b69-4ffb-a4fd-078c1e36dcaf" />
