@@ -16,6 +16,7 @@ from tests.test_model_library import ModelFolders
 from tools.model_import import ModelImportError, import_models
 from tools.model_registry import discover_models
 from tools.model_import import voice_files
+from tests.test_model_import import decoder_bytes
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -34,8 +35,10 @@ def decoder_in(cvc):
         return torch.load(io.BytesIO(archive.read("decoder.pt")), map_location="cpu")
 
 
-def make_cvc(path, speaker="Alto", decoder=b"weights", settings=None):
-    return voice_files.write_cvc(path, Path(path).stem, speaker, decoder, settings)
+def make_cvc(path, speaker="Alto", decoder=None, settings=None):
+    """A .cvc for `speaker`; by default with a tiny decoder of the shape a real one has, so it can be imported."""
+    return voice_files.write_cvc(path, Path(path).stem, speaker, decoder_bytes(speaker) if decoder is None else decoder,
+                                 settings)
 
 
 class InstallTest(unittest.TestCase):

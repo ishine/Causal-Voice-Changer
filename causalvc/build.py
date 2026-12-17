@@ -169,7 +169,7 @@ def checkpoint_info(run_dir: Path) -> tuple[int, dict] | None:
     if not last.is_file():
         return None
     try:
-        ck = torch.load(last, map_location="cpu", weights_only=False)
+        ck = torch.load(last, map_location="cpu", weights_only=True)
         return int(ck["step"]), dict(ck.get("cfg") or {})
     except Exception:
         return None
@@ -327,7 +327,7 @@ def main() -> None:
         if tone_ref.is_file():  # the voice's own tone, for the runtime's tone lift
             import torch
 
-            ck = torch.load(decoder, map_location="cpu")
+            ck = torch.load(decoder, map_location="cpu", weights_only=True)
             ck["tone_ref"] = json.loads(tone_ref.read_text(encoding="utf-8"))
             torch.save(ck, decoder)
         index = run_dir / "index.pt"

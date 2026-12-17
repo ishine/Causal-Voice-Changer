@@ -21,6 +21,12 @@ on the machine that made it, so both work anywhere this project is installed. Th
 pitch tracker) are not included unless the voice uses its own: they come with the
 base that setup downloads.
 
+A .cvc may come from anyone, and its networks are torch checkpoints: pickles, which loaded
+carelessly can run any code. Every load asks torch for weights only (tensors and plain values;
+anything else is refused, whatever TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD says), every member is read
+only up to a size a voice's can have, and adding a voice to the app first checks that each
+network holds what a voice's does (check_cvc).
+
     python -m causalvc.voice cvc PATH [--out FOLDER]      voice folders -> .cvc files
     python -m causalvc.voice unpack FILE.cvc --out FOLDER  a .cvc -> an installed folder
     python -m causalvc.voice pack PATH [--out FOLDER]     an older voice file (pointing at
@@ -55,6 +61,8 @@ CVC_PARTS = {"encoder": "encoder.pt", "pitch": "pitch.pt"}
 CVC_INDEX = "index.pt"
 #: Far above any real decoder (tens of MB); a bigger member is not a voice.
 CVC_MAX_MEMBER_BYTES = 2_000_000_000
+#: voice.json and realtime_settings.json are a few hundred bytes; far more is not a voice's.
+CVC_MAX_TEXT_BYTES = 1 << 20
 
 
 class VoiceFileError(ValueError):
@@ -136,6 +144,15 @@ def split_part(value) -> tuple[Path, str] | None:
     return (Path(path), member) if is_cvc(path) else None
 
 
+def read_member(archive: zipfile.ZipFile, member: str, limit: int = CVC_MAX_MEMBER_BYTES) -> bytes:
+    """One member of a .cvc (or of the checkpoint zip inside one), refused when it says it is larger than `limit`.
+    zipfile never inflates a member past the size it states, so this bounds the memory a crafted file can take."""
+    info = archive.getinfo(member)
+    if info.file_size > limit:
+        raise VoiceFileError(f"{Path(archive.filename or '').name}: {member} is too large to be a voice's")
+    return archive.read(info)
+
+
 def open_part(value):
     """What torch.load should read for a path load() returned: the path itself, or a .cvc member read into memory."""
     found = split_part(value)
@@ -143,10 +160,7 @@ def open_part(value):
         return value
     path, member = found
     with zipfile.ZipFile(path) as archive:
-        info = archive.getinfo(member)
-        if info.file_size > CVC_MAX_MEMBER_BYTES:
-            raise VoiceFileError(f"{path.name}: {member} is too large to be a voice")
-        return io.BytesIO(archive.read(info))
+        return io.BytesIO(read_member(archive, member))
 
 
 def load(description) -> dict:
@@ -189,7 +203,7 @@ def slim_decoder(decoder, speaker: str) -> dict:
     """A decoder checkpoint cut down to `speaker`, so the voices of the base it was built on do not travel with it."""
     import torch
 
-    ck = torch.load(open_part(decoder), map_location="cpu")
+    ck = torch.load(open_part(decoder), map_location="cpu", weights_only=True)
     index = ck["speakers"].index(speaker)
     generator = dict(ck["generator"])
     generator["speaker.weight"] = generator["speaker.weight"][index : index + 1].clone()
@@ -303,7 +317,7 @@ def own_decoder(decoder, speaker: str) -> bytes:
     import torch
 
     decoder = Path(decoder)
-    speakers = torch.load(decoder, map_location="cpu").get("speakers") or []
+    speakers = torch.load(decoder, map_location="cpu", weights_only=True).get("speakers") or []
     if speakers == [speaker]:
         return decoder.read_bytes()
     if speaker not in speakers:
@@ -337,7 +351,7 @@ def own_parts(spec: dict, bases: list[Path], decoder) -> dict:
     import torch
     from causalvc.weights import OLD_ENCODERS, OLD_TRACKERS, base_folder, sha256
 
-    recorded = torch.load(decoder, map_location="cpu").get("encoder")
+    recorded = torch.load(decoder, map_location="cpu", weights_only=True).get("encoder")
     found = {
         "encoder": existing(spec.get("encoder"), *bases) or existing(recorded, ROOT),
         "pitch": existing(spec.get("pitch"), *bases),
@@ -371,13 +385,61 @@ def read_cvc(path) -> dict:
             names = set(archive.namelist())
             if CVC_DESCRIPTION not in names or CVC_DECODER not in names:
                 raise VoiceFileError(f"{Path(path).name} is not a voice file (no {CVC_DESCRIPTION} or {CVC_DECODER} inside)")
-            meta = json.loads(archive.read(CVC_DESCRIPTION).decode("utf-8"))
+            meta = json.loads(read_member(archive, CVC_DESCRIPTION, CVC_MAX_TEXT_BYTES).decode("utf-8"))
     except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, OSError) as error:
         raise VoiceFileError(f"{Path(path).name} is not a voice file ({error})") from error
     if not isinstance(meta, dict) or meta.get("format") != CVC_FORMAT or not isinstance(meta.get("speaker"), str):
         raise VoiceFileError(f"{Path(path).name} is not a CausalVC voice file")
     if int(meta.get("version", 0)) > CVC_VERSION:
         raise VoiceFileError(f"{Path(path).name} was made by a newer version of CausalVC; update this one to use it")
+    return meta
+
+
+def _tensors(value) -> bool:
+    import torch
+
+    return isinstance(value, dict) and bool(value) and all(isinstance(k, str) and torch.is_tensor(v) for k, v in value.items())
+
+
+def check_cvc(path, label: str | None = None) -> dict:
+    """read_cvc, and every network inside opened the way the runtimes open it (torch's weights-only mode, which
+    builds tensors and plain values and refuses anything else, such as code) and checked to hold what a voice's
+    does. Raises VoiceFileError for a file that holds anything else, so it is refused before it joins the voices.
+    `label` names the file in what it raises (default: its own name)."""
+    import torch
+
+    meta = read_cvc(path)
+    label = label or Path(path).name
+
+    def weights(archive, member):
+        try:
+            return torch.load(io.BytesIO(read_member(archive, member)), map_location="cpu", weights_only=True)
+        except VoiceFileError:
+            raise
+        except Exception as error:  # pickle.UnpicklingError for anything but weights, RuntimeError for a broken file
+            raise VoiceFileError(f"{label}: {member} holds something other than network weights, so it was not loaded "
+                                 f"({type(error).__name__})") from error
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            decoder = weights(archive, CVC_DECODER)
+            if not (isinstance(decoder, dict) and _tensors(decoder.get("generator")) and isinstance(decoder.get("cfg"), dict)
+                    and isinstance(decoder.get("speakers"), list) and meta["speaker"] in decoder["speakers"]):
+                raise VoiceFileError(f"{label}: its {CVC_DECODER} is not a voice's decoder")
+            for member in CVC_PARTS.values():  # a voice's own encoder or pitch tracker: {"cfg", "model"}
+                if member in names:
+                    part = weights(archive, member)
+                    if not (isinstance(part, dict) and _tensors(part.get("model")) and isinstance(part.get("cfg"), dict)):
+                        raise VoiceFileError(f"{label}: its {member} is not a network a voice uses")
+            if CVC_INDEX in names:
+                index = weights(archive, CVC_INDEX)
+                if not (isinstance(index, dict) and torch.is_tensor(index.get("frames")) and index["frames"].dim() == 2):
+                    raise VoiceFileError(f"{label}: its {CVC_INDEX} is not a voice's index")
+            if CVC_SETTINGS in names:
+                read_member(archive, CVC_SETTINGS, CVC_MAX_TEXT_BYTES)
+    except (zipfile.BadZipFile, OSError) as error:
+        raise VoiceFileError(f"{label} is not a voice file ({error})") from error
     return meta
 
 
@@ -452,7 +514,7 @@ def settings_in(path) -> bytes | None:
     try:
         with zipfile.ZipFile(path) as archive:
             info = archive.getinfo(CVC_SETTINGS)
-            if info.file_size > 1 << 20:
+            if info.file_size > CVC_MAX_TEXT_BYTES:
                 return None
             return archive.read(info)
     except (KeyError, zipfile.BadZipFile, OSError):
@@ -578,8 +640,8 @@ def estimate_tone_ref(path, device: str = "cuda:0") -> list[float]:
         with zipfile.ZipFile(path) as archive:
             if CVC_PARTS["encoder"] in archive.namelist():  # the voice brings its own encoder: use it
                 encoder = str(Path(out) / "encoder.pt")
-                Path(encoder).write_bytes(archive.read(CVC_PARTS["encoder"]))
-            decoder = io.BytesIO(archive.read(CVC_DECODER))
+                Path(encoder).write_bytes(read_member(archive, CVC_PARTS["encoder"]))
+            decoder = io.BytesIO(read_member(archive, CVC_DECODER))
         try:
             vc = CausalVC(decoder, device, encoder=encoder)
             vc.tone_ref = list(TONE_PROBE_AIM)
@@ -633,7 +695,7 @@ def set_tone_ref(paths, audio=None, device: str = "cuda:0") -> list[float] | Non
     for path in paths:
         read_cvc(path)
         with zipfile.ZipFile(path) as archive:
-            ck = torch.load(io.BytesIO(archive.read(CVC_DECODER)), map_location="cpu")
+            ck = torch.load(io.BytesIO(read_member(archive, CVC_DECODER)), map_location="cpu", weights_only=True)
         ck["tone_ref"], ck["tone_ref_from"] = ref, source
         buffer = io.BytesIO()
         torch.save(ck, buffer)

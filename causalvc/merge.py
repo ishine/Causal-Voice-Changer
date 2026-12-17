@@ -33,6 +33,10 @@ class MergeError(ValueError):
     """Voices that cannot be merged, with the reason."""
 
 
+#: A checkpoint's data.pkl holds its structure and settings, not its tensors: tens of kB.
+PICKLE_MAX_BYTES = 64 << 20
+
+
 class _Stub:
     """Stands in for every object the metadata reader refuses to build."""
 
@@ -56,7 +60,7 @@ def _metadata(archive: zipfile.ZipFile) -> dict:
     """The decoder checkpoint's object graph minus its tensors."""
     with archive.open(voice_files.CVC_DECODER) as member, zipfile.ZipFile(member) as decoder:
         pkl = next(name for name in decoder.namelist() if name.endswith("data.pkl"))
-        data = _MetadataUnpickler(io.BytesIO(decoder.read(pkl))).load()
+        data = _MetadataUnpickler(io.BytesIO(voice_files.read_member(decoder, pkl, PICKLE_MAX_BYTES))).load()
     if not isinstance(data, dict) or not isinstance(data.get("generator"), dict):
         raise MergeError("not a decoder checkpoint")
     return data
@@ -93,7 +97,8 @@ def _decoder(path: Path) -> tuple[dict, dict]:
 
     meta = voice_files.read_cvc(path)
     with zipfile.ZipFile(path) as archive:
-        checkpoint = torch.load(io.BytesIO(archive.read(voice_files.CVC_DECODER)), map_location="cpu")
+        checkpoint = torch.load(io.BytesIO(voice_files.read_member(archive, voice_files.CVC_DECODER)), map_location="cpu",
+                                weights_only=True)
     return meta, checkpoint
 
 
@@ -124,11 +129,11 @@ def merged_index(voices) -> bytes | None:
             except KeyError:
                 continue
             key = f"{info.CRC:08x}-{info.file_size}"
-            indexes.setdefault(key, archive.read(info))
+            indexes.setdefault(key, voice_files.read_member(archive, voice_files.CVC_INDEX))
             shares[key] = shares.get(key, 0.0) + float(strength)
     if len(indexes) <= 1:
         return next(iter(indexes.values()), None)
-    frames = {key: torch.load(io.BytesIO(data), map_location="cpu")["frames"] for key, data in indexes.items()}
+    frames = {key: torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)["frames"] for key, data in indexes.items()}
     counts = _index_counts({key: len(f) for key, f in frames.items()}, shares)
     picked = []
     for key, f in frames.items():
@@ -177,7 +182,8 @@ class MergeSession:
                     key = f"{info.CRC:08x}-{info.file_size}"
                     index_keys.append(key)
                     if key not in raw_indexes:
-                        raw_indexes[key] = torch.load(io.BytesIO(archive.read(info)), map_location="cpu")["frames"]
+                        raw_indexes[key] = torch.load(io.BytesIO(voice_files.read_member(archive, voice_files.CVC_INDEX)),
+                                                      map_location="cpu", weights_only=True)["frames"]
 
         first_gen = ckpts[0]["generator"]
         float_keys = [k for k, v in first_gen.items() if v.is_floating_point()]
@@ -488,7 +494,7 @@ def merge(voices: list[tuple[Path, float]], target, name: str, settings: bytes |
             if member in archive.namelist():
                 staged.mkdir(parents=True, exist_ok=True)
                 parts[key] = staged / member
-                parts[key].write_bytes(archive.read(member))
+                parts[key].write_bytes(voice_files.read_member(archive, member))
     try:
         return voice_files.write_cvc(target, name, name, buffer.getvalue(), settings, first_meta.get("runtime"), parts,
                                      merged_index(voices), build={"recipe": min(recipes)} if min(recipes) > 0 else None)

@@ -103,7 +103,7 @@ class CausalVC:
             self.has_index = bool(spec.get("index"))
             self.active_index = self.has_index
             if self.has_index:
-                self.vc.set_index(torch.load(open_part(spec["index"]), map_location="cpu")["frames"])
+                self.vc.set_index(torch.load(open_part(spec["index"]), map_location="cpu", weights_only=True)["frames"])
         self.key = float(key)
         self.is_antialiased = bool(getattr(getattr(self.vc, "dec", None), "antialias", False))
         # v4.5 voices: a tighter filter on the 6 -> 24 kHz upsampler, so a high voice's lowest harmonics don't mirror
