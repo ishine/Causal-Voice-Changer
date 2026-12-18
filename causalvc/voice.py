@@ -63,6 +63,10 @@ CVC_INDEX = "index.pt"
 CVC_MAX_MEMBER_BYTES = 2_000_000_000
 #: voice.json and realtime_settings.json are a few hundred bytes; far more is not a voice's.
 CVC_MAX_TEXT_BYTES = 1 << 20
+#: Networks are stored as they are (write_cvc), and trained weights barely compress, so a member that unpacks to
+#: more than this many times its packed size, past CVC_INFLATE_FREE_BYTES, is a crafted file filling memory.
+CVC_MAX_INFLATE = 4
+CVC_INFLATE_FREE_BYTES = 16 << 20
 
 
 class VoiceFileError(ValueError):
@@ -145,11 +149,15 @@ def split_part(value) -> tuple[Path, str] | None:
 
 
 def read_member(archive: zipfile.ZipFile, member: str, limit: int = CVC_MAX_MEMBER_BYTES) -> bytes:
-    """One member of a .cvc (or of the checkpoint zip inside one), refused when it says it is larger than `limit`.
-    zipfile never inflates a member past the size it states, so this bounds the memory a crafted file can take."""
+    """One member of a .cvc (or of the checkpoint zip inside one), refused when it says it is larger than `limit`, or
+    unpacks to far more than it takes in the file. zipfile never inflates a member past the size it states, so this
+    bounds the memory a crafted file can take by its own size."""
     info = archive.getinfo(member)
+    label = Path(archive.filename or "").name
     if info.file_size > limit:
-        raise VoiceFileError(f"{Path(archive.filename or '').name}: {member} is too large to be a voice's")
+        raise VoiceFileError(f"{label}: {member} is too large to be a voice's")
+    if info.file_size > max(CVC_INFLATE_FREE_BYTES, CVC_MAX_INFLATE * info.compress_size):
+        raise VoiceFileError(f"{label}: {member} unpacks to far more than it takes in the file, which no voice does")
     return archive.read(info)
 
 
@@ -427,11 +435,13 @@ def check_cvc(path, label: str | None = None) -> dict:
             if not (isinstance(decoder, dict) and _tensors(decoder.get("generator")) and isinstance(decoder.get("cfg"), dict)
                     and isinstance(decoder.get("speakers"), list) and meta["speaker"] in decoder["speakers"]):
                 raise VoiceFileError(f"{label}: its {CVC_DECODER} is not a voice's decoder")
+            del decoder  # one network in memory at a time
             for member in CVC_PARTS.values():  # a voice's own encoder or pitch tracker: {"cfg", "model"}
                 if member in names:
                     part = weights(archive, member)
                     if not (isinstance(part, dict) and _tensors(part.get("model")) and isinstance(part.get("cfg"), dict)):
                         raise VoiceFileError(f"{label}: its {member} is not a network a voice uses")
+                    del part
             if CVC_INDEX in names:
                 index = weights(archive, CVC_INDEX)
                 if not (isinstance(index, dict) and torch.is_tensor(index.get("frames")) and index["frames"].dim() == 2):

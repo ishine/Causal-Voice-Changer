@@ -20,6 +20,7 @@ SETTINGS_FILENAME = "realtime_settings.json"
 #: The most this reads of a member of a voice file (causalvc.voice's limits; a crafted file can't make it read more).
 SETTINGS_MAX_BYTES = 1 << 20
 DECODER_MAX_BYTES = 2_000_000_000
+MAX_INFLATE, INFLATE_FREE_BYTES = 4, 16 << 20
 
 
 @dataclass(frozen=True)
@@ -172,10 +173,10 @@ def group_voices(entries):
 
 
 def _member(archive, name, limit):
-    """A member of a voice file, refused (ValueError) when it says it is larger than `limit`: zipfile never inflates
-    one past the size it states."""
+    """A member of a voice file, refused (ValueError) when it says it is larger than `limit` or unpacks to far more
+    than it takes in the file (zipfile never inflates one past the size it states)."""
     info = archive.getinfo(name)
-    if info.file_size > limit:
+    if info.file_size > limit or info.file_size > max(INFLATE_FREE_BYTES, MAX_INFLATE * info.compress_size):
         raise ValueError(f"{name} is too large to be a voice's")
     return archive.read(info)
 

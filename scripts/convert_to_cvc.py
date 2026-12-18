@@ -107,7 +107,7 @@ def load_checkpoint(decoder: Path) -> dict:
     import torch
 
     try:
-        return torch.load(decoder, map_location="cpu")
+        return torch.load(decoder, map_location="cpu", weights_only=True)
     except Exception as error:
         raise Skip(f"could not read {decoder}: {error}") from error
 

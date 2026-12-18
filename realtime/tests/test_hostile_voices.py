@@ -25,7 +25,7 @@ from tools.model_registry import discover_models
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 #: The code that ships or reads voices; tests save and load their own files.
-CHECKED = ("causalvc", "realtime", "training", "vcbench")
+CHECKED = ("causalvc", "realtime", "training", "vcbench", "scripts")
 
 
 class _Trap:
@@ -144,6 +144,41 @@ class HostileVoiceTest(unittest.TestCase):
         self.assertIn("too large", self.assert_refused(path))
         path = self.voice("Loud.cvc", members={"realtime_settings.json": " " * (2 << 20)})
         self.assertIn("too large", self.assert_refused(path))
+
+    def test_an_older_voice_folder_carrying_code_is_refused_and_leaves_nothing(self):
+        """The older format (a description beside its decoder.pt) is packed into a .cvc on import, which opens its
+        decoder first: that too refuses code with a plain reason, and leaves no folder behind."""
+        folder = self.root / "drop" / "Older"
+        folder.mkdir(parents=True)
+        decoder = {"generator": {"speaker.weight": torch.zeros(1, 4)}, "cfg": {}, "speakers": ["Alto"]}
+        (folder / "decoder.pt").write_bytes(trapped(self.marker, **decoder))
+        (folder / "Older.causalvc.json").write_text(json.dumps({"decoder": "decoder.pt", "speaker": "Alto"}))
+        with mock.patch.dict(os.environ, {"TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD": "1"}):
+            message = self.assert_refused(folder / "Older.causalvc.json")
+        self.assertIn("other than network weights", message)
+        self.assertNotIn("weights_only", message)  # not torch's advice to load it the careless way
+        self.assertEqual(list(self.models.iterdir()), [])
+
+    def test_a_network_packed_far_smaller_than_it_unpacks_is_refused_unread(self):
+        """A few kB that would unpack to tens of MB (or GB): no voice's network compresses like that."""
+        path = self.root / "Bomb.cvc"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("voice.json", json.dumps({"format": "causalvc-voice", "version": 1, "speaker": "Alto"}))
+            archive.writestr("decoder.pt", bytes(24 << 20), zipfile.ZIP_DEFLATED)
+        self.assertLess(path.stat().st_size, 1 << 20)
+        self.assertIn("unpacks to far more", self.assert_refused(path))  # refused from its sizes, before it is read
+
+    def test_a_voice_folder_linked_elsewhere_still_takes_imports(self):
+        elsewhere = self.root / "other-drive" / "Kira"
+        elsewhere.mkdir(parents=True)
+        self.models.mkdir()
+        try:
+            (self.models / "Kira").symlink_to(elsewhere, target_is_directory=True)
+        except OSError:
+            self.skipTest("this system can't make links")
+        path = self.voice("Kira-2000s.cvc")
+        self.assertEqual(import_models([str(path)], self.models), ["Kira-2000s"])
+        self.assertTrue((elsewhere / "Kira-2000s.cvc").is_file())
 
     def test_names_cannot_leave_the_models_folder(self):
         for dropped, added in (("...cvc", "Voice"), (".hidden.cvc", "hidden"), ("..-100s.cvc", "-100s"),

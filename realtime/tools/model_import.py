@@ -11,6 +11,7 @@ or the file is refused and nothing is added.
 """
 
 import os
+import pickle
 import re
 import shutil
 import sys
@@ -86,7 +87,8 @@ def import_models(paths, models_root):
     """
     voices = plan_import(paths)
     os.makedirs(models_root, exist_ok=True)
-    root = Path(models_root).resolve()
+    # Compared as written, not through links: a voice folder linked to another drive is still inside.
+    root = Path(os.path.abspath(models_root))
     names = []
     for voice in voices:
         base = clean_name(voice_name(voice)) or "Voice"
@@ -94,7 +96,7 @@ def import_models(paths, models_root):
         folder = voice_files.voice_folder(models_root, clean_name(voice_folder_name(base)) or base)
         target = folder / f"{name}{CVC_SUFFIX}"
         staging = folder / f".import-{uuid.uuid4().hex}{CVC_SUFFIX}"
-        if root not in target.resolve().parents:  # nothing a name can spell may put a voice outside the models folder
+        if root not in Path(os.path.abspath(target)).parents:  # nothing a name can spell may put a voice outside the models folder
             raise ModelImportError("import_failed", f"{Path(voice).name}: that name can't be used for a voice")
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -102,7 +104,12 @@ def import_models(paths, models_root):
                 voice_files.check_cvc(voice)  # refuse a file that is not a voice, or holds more than weights
                 shutil.copyfile(voice, staging)
             else:
-                voice_files.folder_to_cvc(voice, staging, settings=True, name=name)
+                try:
+                    voice_files.folder_to_cvc(voice, staging, settings=True, name=name)
+                except (pickle.UnpicklingError, RuntimeError, EOFError) as error:  # torch refusing what it was given
+                    raise voice_files.VoiceFileError(f"{Path(voice).name}: its networks hold something other than "
+                                                     f"network weights, so they were not loaded ({type(error).__name__})"
+                                                     ) from error
                 voice_files.check_cvc(staging, Path(voice).name)  # what the older description named, packed: checked too
             os.replace(staging, target)
         except (OSError, ValueError, KeyError) as error:  # VoiceFileError is a ValueError
