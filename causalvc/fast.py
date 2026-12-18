@@ -339,7 +339,7 @@ class FastStreamingVC:
     def __init__(self, decoder: str | dict, pitch: str, device: str = "cuda:0", encoder: str | None = None, level: float | None = None,
                  graphs: bool = False):
         assert level is None, "the automatic input gain lives in StreamingVC only"
-        ckpt = decoder if isinstance(decoder, dict) else torch.load(open_part(decoder), map_location="cpu")
+        ckpt = decoder if isinstance(decoder, dict) else torch.load(open_part(decoder), map_location="cpu", weights_only=True)
         self.device, self.speakers = device, ckpt["speakers"]
         enc_src = encoder_path(encoder or ckpt.get("encoder"))
         self.enc = load_encoder(enc_src, device)
@@ -1665,7 +1665,7 @@ class FastStreamingVC:
 def streaming(decoder: str | dict, pitch: str, device: str = "cuda:0", encoder: str | None = None, level: float | None = None,
               graphs: bool = False):
     """The fastest runtime that handles this decoder."""
-    cfg = decoder["cfg"] if isinstance(decoder, dict) else torch.load(open_part(decoder), map_location="cpu")["cfg"]
+    cfg = decoder["cfg"] if isinstance(decoder, dict) else torch.load(open_part(decoder), map_location="cpu", weights_only=True)["cfg"]
     plain = (
         not cfg.get("lookahead")
         and set(cfg.get("smooth_in", "")) <= {"c", "p", "h", "g"}

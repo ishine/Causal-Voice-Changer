@@ -17,6 +17,10 @@ VOICE_SUFFIXES = (".causalvc.json", ".nextvc.json")
 CVC_SUFFIX = ".cvc"
 #: Per-voice settings inside a .cvc or an older voice folder.
 SETTINGS_FILENAME = "realtime_settings.json"
+#: The most this reads of a member of a voice file (causalvc.voice's limits; a crafted file can't make it read more).
+SETTINGS_MAX_BYTES = 1 << 20
+DECODER_MAX_BYTES = 2_000_000_000
+MAX_INFLATE, INFLATE_FREE_BYTES = 4, 16 << 20
 
 
 @dataclass(frozen=True)
@@ -168,12 +172,21 @@ def group_voices(entries):
     )
 
 
+def _member(archive, name, limit):
+    """A member of a voice file, refused (ValueError) when it says it is larger than `limit` or unpacks to far more
+    than it takes in the file (zipfile never inflates one past the size it states)."""
+    info = archive.getinfo(name)
+    if info.file_size > limit or info.file_size > max(INFLATE_FREE_BYTES, MAX_INFLATE * info.compress_size):
+        raise ValueError(f"{name} is too large to be a voice's")
+    return archive.read(info)
+
+
 def embedded_settings(model: ModelEntry):
     """The settings a voice came with (inside its .cvc, or its folder's file), as a dict, or None."""
     try:
         if model.is_file:
             with zipfile.ZipFile(model.path) as archive:
-                data = archive.read(SETTINGS_FILENAME)
+                data = _member(archive, SETTINGS_FILENAME, SETTINGS_MAX_BYTES)
         else:
             data = (model.path / SETTINGS_FILENAME).read_bytes()
         saved = json.loads(data.decode("utf-8"))
@@ -200,7 +213,7 @@ def is_antialiased(model: ModelEntry):
             import torch
 
             with zipfile.ZipFile(model.path) as archive:
-                data = archive.read("decoder.pt")
+                data = _member(archive, "decoder.pt", DECODER_MAX_BYTES)
             checkpoint = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
             _ANTIALIASED[key] = bool(checkpoint["cfg"].get("antialias", False))
         return _ANTIALIASED[key]

@@ -243,20 +243,20 @@ def main() -> None:
     )
     step, t0, log = 0, time.time(), []
     if args.resume and (out / "encoder.pt").exists():
-        ck = torch.load(out / "encoder.pt", map_location=dev)
+        ck = torch.load(out / "encoder.pt", map_location=dev, weights_only=True)
         model.load_state_dict(ck["model"])
         step, log = ck["step"], json.loads((out / "log.json").read_text())
         for _ in range(step):
             sched.step()
         print(f"resumed at step {step}", flush=True)
     elif args.init:
-        model.load_state_dict(torch.load(args.init, map_location=dev)["model"])
+        model.load_state_dict(torch.load(args.init, map_location=dev, weights_only=True)["model"])
         print(f"initialised from {args.init}", flush=True)
     frozen = None
     if args.self_teacher:
         assert args.init, "--self-teacher needs --init: the frozen copy of it is the teacher"
         frozen = StreamingEncoder(**cfg).to(dev).eval().requires_grad_(False)
-        frozen.load_state_dict(torch.load(args.anchor or args.init, map_location=dev)["model"])
+        frozen.load_state_dict(torch.load(args.anchor or args.init, map_location=dev, weights_only=True)["model"])
     pause_valid = []
     if args.pauses > 0:
         pause_valid = pz.eval_set(sorted(str(p) for p in Path(args.valid).rglob("*.wav")), count=60)

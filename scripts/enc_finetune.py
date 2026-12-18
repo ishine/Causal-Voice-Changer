@@ -79,7 +79,7 @@ groups = [(libri, 0.35), (vctk, 0.2), (ears, 0.3), (expressive, 0.15)]
 print(f"libri {len(libri)} vctk {len(vctk)} ears {len(ears)} expressive {len(expressive)}; tests " + ", ".join(f"{k} {len(v)}" for k, v in tests.items()), flush=True)
 loader = torch.utils.data.DataLoader(Mixed(groups, a.seconds), batch_size=a.batch, num_workers=a.workers, drop_last=True)
 teacher = load_teacher(dev)
-ck = torch.load(shared("encoder.pt"), map_location="cpu"); cfg = ck["cfg"]
+ck = torch.load(shared("encoder.pt"), map_location="cpu", weights_only=True); cfg = ck["cfg"]
 model = StreamingEncoder(**cfg).to(dev); model.load_state_dict(ck["model"])
 opt = torch.optim.AdamW(model.parameters(), lr=a.lr, betas=(0.9, 0.98), weight_decay=0.01)
 sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min((s + 1) / 500, 0.5 * (1 + np.cos(np.pi * min(s / a.steps, 1.0)))))

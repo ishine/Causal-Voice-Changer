@@ -348,7 +348,7 @@ def split_outputs(outputs, n: int):
 def build_bank(spk: dict[str, list[str]], enc, frames: int, dev: str, cache: Path, only: list[str] | None = None) -> torch.Tensor:
     """[speakers, frames, C] half-precision content frames of each speaker's own audio."""
     if cache.exists():
-        loaded = torch.load(cache, map_location=dev)
+        loaded = torch.load(cache, map_location=dev, weights_only=True)
         if loaded.shape[0] == len(spk):
             return loaded
     want = set(only) if only else None
@@ -888,7 +888,7 @@ def main(on_save=None) -> None:
         # Building a voice needs only its own audio: the base's speaker list comes from the checkpoint,
         # so the datasets the base was trained on do not have to be on this machine.
         source = last if args.resume and last.exists() else args.init
-        spk = {name: [] for name in torch.load(source, map_location="cpu")["speakers"]}
+        spk = {name: [] for name in torch.load(source, map_location="cpu", weights_only=True)["speakers"]}
         spk.update(voice_files(args))
     else:
         spk = speaker_files(args)
@@ -962,13 +962,13 @@ def main(on_save=None) -> None:
     step = 0
     saved_ema = None
     if args.resume and last.exists():
-        ck = torch.load(last, map_location=dev)
+        ck = torch.load(last, map_location=dev, weights_only=True)
         gen.load_state_dict(ck["generator"]), disc.load_state_dict(ck["discriminator"])
         opt_g.load_state_dict(ck["opt_g"]), opt_d.load_state_dict(ck["opt_d"])
         step, saved_ema = ck["step"], ck.get("ema")
         print(f"resumed at step {step}", flush=True)
     elif args.init:
-        ck = torch.load(args.init, map_location=dev)
+        ck = torch.load(args.init, map_location=dev, weights_only=True)
         arch_changed = vocoder_arch_changed(ck.get("cfg", {}), cfg)
         own = gen.state_dict()  # excitation convs may have gained input channels: new ones start at zero
         loaded_g = 0
@@ -1054,7 +1054,7 @@ def main(on_save=None) -> None:
         if not ref_path and (out / "args.json").is_file():
             ref_path = json.loads((out / "args.json").read_text()).get("init")
         if ref_path and Path(ref_path).is_file():
-            ref_gen = torch.load(ref_path, map_location=dev)["generator"]
+            ref_gen = torch.load(ref_path, map_location=dev, weights_only=True)["generator"]
             for pname, param in gen.named_parameters():
                 if pname.startswith(("speaker.", "pre_cond.", "post.")) or ".cond." in pname:
                     continue

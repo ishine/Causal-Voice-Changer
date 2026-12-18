@@ -4,9 +4,15 @@ A .cvc voice file (see causalvc/voice.py) is copied in as it is, into its
 voice's folder: Kira-3000s.cvc goes to models/Kira/.  An older voice
 description (.causalvc.json) is packed into a .cvc there.  Each voice is
 named after its file.
+
+A voice may come from anyone, so it is checked first (voice_files.check_cvc):
+every network inside must open as plain weights and hold what a voice's does,
+or the file is refused and nothing is added.
 """
 
 import os
+import pickle
+import re
 import shutil
 import sys
 import uuid
@@ -38,6 +44,12 @@ def voice_name(path):
         if name.lower().endswith(suffix):
             return name[: -len(suffix)]
     return None
+
+
+def clean_name(name):
+    """`name` without leading or trailing dots and spaces: ".." would climb out of the voices folder, a leading dot
+    hides a voice, and Windows drops trailing ones."""
+    return re.sub(r"^[\s.]+|[\s.]+$", "", name)
 
 
 def plan_import(paths):
@@ -75,20 +87,30 @@ def import_models(paths, models_root):
     """
     voices = plan_import(paths)
     os.makedirs(models_root, exist_ok=True)
+    # Compared as written, not through links: a voice folder linked to another drive is still inside.
+    root = Path(os.path.abspath(models_root))
     names = []
     for voice in voices:
-        base = voice_name(voice).strip() or "Voice"
+        base = clean_name(voice_name(voice)) or "Voice"
         name = unique_name(models_root, base)
-        folder = voice_files.voice_folder(models_root, voice_folder_name(base))
+        folder = voice_files.voice_folder(models_root, clean_name(voice_folder_name(base)) or base)
         target = folder / f"{name}{CVC_SUFFIX}"
         staging = folder / f".import-{uuid.uuid4().hex}{CVC_SUFFIX}"
+        if root not in Path(os.path.abspath(target)).parents:  # nothing a name can spell may put a voice outside the models folder
+            raise ModelImportError("import_failed", f"{Path(voice).name}: that name can't be used for a voice")
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if voice_files.is_cvc(voice):
-                voice_files.read_cvc(voice)  # refuse a file that is not a voice
+                voice_files.check_cvc(voice)  # refuse a file that is not a voice, or holds more than weights
                 shutil.copyfile(voice, staging)
             else:
-                voice_files.folder_to_cvc(voice, staging, settings=True, name=name)
+                try:
+                    voice_files.folder_to_cvc(voice, staging, settings=True, name=name)
+                except (pickle.UnpicklingError, RuntimeError, EOFError) as error:  # torch refusing what it was given
+                    raise voice_files.VoiceFileError(f"{Path(voice).name}: its networks hold something other than "
+                                                     f"network weights, so they were not loaded ({type(error).__name__})"
+                                                     ) from error
+                voice_files.check_cvc(staging, Path(voice).name)  # what the older description named, packed: checked too
             os.replace(staging, target)
         except (OSError, ValueError, KeyError) as error:  # VoiceFileError is a ValueError
             staging.unlink(missing_ok=True)

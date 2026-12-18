@@ -1,10 +1,21 @@
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import torch
+
 from tools.model_import import ModelImportError, import_models, plan_import, voice_files
 from tools.model_registry import discover_models
+
+
+def decoder_bytes(speaker="Alto", **extra):
+    """A tiny decoder checkpoint for `speaker`, shaped like a real voice's (what the import check looks for)."""
+    buffer = io.BytesIO()
+    torch.save({"generator": {"speaker.weight": torch.zeros(1, 4)}, "cfg": {}, "speakers": [speaker], "step": 0, **extra},
+               buffer)
+    return buffer.getvalue()
 
 
 class ModelImportTest(unittest.TestCase):
@@ -25,7 +36,7 @@ class ModelImportTest(unittest.TestCase):
 
     def make_voice(self, name, settings=None):
         path = self.downloads / name
-        voice_files.write_cvc(path, Path(name).stem, "Alto", b"decoder", settings)
+        voice_files.write_cvc(path, Path(name).stem, "Alto", decoder_bytes("Alto"), settings)
         return str(path)
 
     def test_each_voice_file_is_copied_in_as_a_cvc(self):

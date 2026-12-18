@@ -38,6 +38,10 @@ PITCH_BASELINE_RANGE = (50.0, 500.0)
 PITCH_CURVE_MODES = ("off", "m2f", "f2m", "custom")
 #: Maximum output formant shift in either direction, in semitones (0 = off).
 FORMANT_SHIFT_LIMIT = 4.0
+#: The gains (dB) and the pitch (semitones) either way: the apps' sliders. Kept here too, so a value from a file (a
+#: shared voice's realtime_settings.json, an edited engine.json) can't be louder or further than the sliders reach.
+GAIN_DB_LIMIT = 24.0
+PITCH_LIMIT = 24.0
 #: The advanced pitch settings, applied together (CausalVC.change_pitch_map).
 PITCH_MAP_KEYS = ("pitch_offset_hz", "pitch_ceiling_hz", "pitch_ceiling_keep", "pitch_floor_hz", "pitch_floor_keep")
 #: The pitch curve settings, applied together (CausalVC.change_pitch_curve).
@@ -297,6 +301,10 @@ def coerce_setting(key, value):
             value = max(0.01, value)
         if key == "formant_shift":
             value = min(max(value, -FORMANT_SHIFT_LIMIT), FORMANT_SHIFT_LIMIT)
+        if key in ("input_gain_db", "output_gain_db", "monitor_gain_db"):
+            value = min(max(value, -GAIN_DB_LIMIT), GAIN_DB_LIMIT)
+        if key == "pitch":
+            value = min(max(value, -PITCH_LIMIT), PITCH_LIMIT)
         if key == "pitch_offset_hz":
             value = min(max(value, -PITCH_OFFSET_LIMIT), PITCH_OFFSET_LIMIT)
         if key == "pitch_floor_hz":

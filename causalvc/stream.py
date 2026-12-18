@@ -374,7 +374,7 @@ class StreamingVC:
     def __init__(self, decoder: str | dict, pitch: str, device: str = "cuda:0", encoder: str | None = None, window: float = 4.0,
                  level: float | None = None):
         self.level_target = level  # None (default) leaves the input as is; a dB RMS value turns on a slow automatic gain toward it
-        ckpt = decoder if isinstance(decoder, dict) else torch.load(open_part(decoder), map_location="cpu")
+        ckpt = decoder if isinstance(decoder, dict) else torch.load(open_part(decoder), map_location="cpu", weights_only=True)
         self.device, self.speakers = device, ckpt["speakers"]
         self.enc = load_encoder(encoder_path(encoder or ckpt.get("encoder")), device)
         self.pitch = load_pitch(pitch, device)

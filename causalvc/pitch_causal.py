@@ -98,7 +98,7 @@ class CausalPitch(nn.Module):
 def load_pitch(path: str, device: str) -> CausalPitch:
     from causalvc.voice import open_part
 
-    ck = torch.load(open_part(path), map_location="cpu")
+    ck = torch.load(open_part(path), map_location="cpu", weights_only=True)
     m = CausalPitch(**ck["cfg"])
     m.load_state_dict(ck["model"])
     return m.to(device).eval().requires_grad_(False)
@@ -265,7 +265,7 @@ def main() -> None:
     cfg = {"dim": args.dim, "blocks": args.blocks, "lookahead": args.lookahead}
     model = CausalPitch(**cfg).to(dev)
     if args.init:
-        model.load_state_dict(torch.load(args.init, map_location=dev)["model"])
+        model.load_state_dict(torch.load(args.init, map_location=dev, weights_only=True)["model"])
         print(f"initialised from {args.init}", flush=True)
     print(f"{len(files)} files, {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M params", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.98), weight_decay=0.01)

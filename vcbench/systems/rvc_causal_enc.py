@@ -48,7 +48,7 @@ class RvcCausalEnc(RvcApplio):
 
             from causalvc.encoder.model import StreamingEncoder
 
-            ckpt = torch.load(self.encoder_path, map_location="cpu")
+            ckpt = torch.load(self.encoder_path, map_location="cpu", weights_only=True)
             enc = StreamingEncoder(**ckpt["cfg"])
             enc.load_state_dict(ckpt["model"])
             self._offline = VoiceConverter()

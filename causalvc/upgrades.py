@@ -68,10 +68,11 @@ _BASE_ARCH: dict | None = None
 
 def _pickled(archive: zipfile.ZipFile) -> dict:
     """A torch checkpoint's settings and key names, without reading a tensor."""
-    from causalvc.merge import _MetadataUnpickler
+    from causalvc.merge import PICKLE_MAX_BYTES, _MetadataUnpickler
+    from causalvc.voice import read_member
 
     pkl = next(name for name in archive.namelist() if name.endswith("data.pkl"))
-    data = _MetadataUnpickler(io.BytesIO(archive.read(pkl))).load()
+    data = _MetadataUnpickler(io.BytesIO(read_member(archive, pkl, PICKLE_MAX_BYTES))).load()
     if not isinstance(data, dict):
         raise ValueError("not a checkpoint")
     return data
